@@ -10,5 +10,6 @@
   "exports": { ".": { "types": "./index.d.ts", "default": "./index.js" } },
   "files": ["index.js", "index.d.ts", "calls.js", "calls.d.ts"],
   "engines": { "node": ">=20" },
-  "private": true
+  "bugs": "https://github.com/noglobeio/noglobe/issues",
+  "publishConfig": { "access": "public" }
 }

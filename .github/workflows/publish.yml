@@ -1,0 +1,24 @@
+# A release such as v0.4.1 goes to npm. There is no secret:
+# the registry trusts this workflow of this repository (Trusted Publishing).
+name: Publish
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: "24" }
+      - name: The tag must match the version
+        if: github.event_name == 'release'
+        run: test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
+      - run: npm install --global npm@latest && npm publish

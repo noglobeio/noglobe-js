@@ -1,10 +1,19 @@
-# noglobe client for JavaScript
+# noglobe client for JavaScript and TypeScript
 
-For the management API of [noglobe](https://noglobe.io): users, policies, keys,
-buckets. No dependencies; Node.js 20 or newer. Types are included.
+[noglobe](https://noglobe.io) is open-source object storage for your own servers, with an
+S3-compatible API and a web console. This library is for its management API: buckets,
+users, access keys, policies, replication, the cluster. It covers everything the console
+can do.
 
-Applications that store objects should use an S3 SDK; `s3Options()` returns the
-settings for it.
+## Install
+
+Node.js 20 or newer. No dependencies, types are included.
+
+```sh
+npm install github:noglobeio/noglobe-js
+```
+
+## Example
 
 ```js
 import { Noglobe } from "@noglobe/client";
@@ -21,6 +30,11 @@ const s3 = new S3Client(c.s3Options(key));
 await c.logout();
 ```
 
+Applications that store objects should use an S3 SDK; `s3Options()` returns the settings
+for it.
+
+## Good to know
+
 - Every call of the [console API](https://github.com/noglobeio/noglobe/blob/main/docs/wiki/Console-API.md)
   has a method: names in the path come first, everything else in one object.
 - Failures throw a `NoglobeError` with `status` and a stable `code` such as
@@ -30,3 +44,19 @@ await c.logout();
 - Meant for servers and scripts, not for browsers.
 
 The calls are generated: `node clients/generate.mjs` in the noglobe repository.
+
+## More
+
+- [Using noglobe from applications](https://noglobe.io/docs/clients.html)
+- [The management API](https://noglobe.io/docs/console-api.html) and
+  [all of its calls](https://noglobe.io/docs/api-reference.html)
+- [Start a server](https://noglobe.io/docs/quick-start.html) to try it
+
+The version of the library follows its own count; it works with noglobe 0.4. The API may
+still change until noglobe 1.0.
+
+## Licence
+
+[Apache-2.0](LICENSE). The code is written in the
+[noglobe repository](https://github.com/noglobeio/noglobe/tree/main/clients); please open
+issues and pull requests there.

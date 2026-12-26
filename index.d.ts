@@ -1,26 +1,92 @@
-import type { Calls, NewAccessKey, Session } from "./calls.js";
+import type { Calls } from "./calls.js";
 export * from "./calls.js";
 
+export interface Options {
+  /** Such as "https://files.example.com". */
+  endpoint: string;
+  accessKey: string;
+  secretKey: string;
+  /** "us-east-1" unless the server is configured differently. */
+  region?: string;
+}
+
+export interface ClientOptions extends Options {
+  /** The address in links, if people reach the server under another one. */
+  publicEndpoint?: string;
+}
+
+export interface UploadOptions {
+  /** Without it, the ending of the key decides. */
+  contentType?: string;
+  metadata?: Record<string, string>;
+  /** Seconds to keep the file, 60 to 315360000; then the server deletes it. */
+  expiresIn?: number;
+  /** false: fail with the code "PreconditionFailed" if the key exists. */
+  overwrite?: boolean;
+  /** Needed for a ReadableStream: its length in bytes. */
+  size?: number;
+}
+
+export interface UploadResult {
+  etag: string;
+  versionId: string | null;
+  expiresAt: Date | null;
+}
+
+export interface ObjectInfo {
+  size: number;
+  contentType: string | null;
+  etag: string;
+  lastModified: Date;
+  versionId: string | null;
+  expiresAt: Date | null;
+  metadata: Record<string, string>;
+}
+
+export interface ObjectEntry {
+  key: string;
+  size: number;
+  etag: string;
+  lastModified: Date;
+}
+
+/** The server refused a request. */
 export class NoglobeError extends Error {
   status: number;
-  /** Stable code such as "AccessDenied". */
+  /** Stable code such as "NoSuchKey" or "AccessDenied". */
   code: string;
+  requestId: string;
 }
 
-export type SecondFactor = { secret: string } | { code: string } | { recovery_code: string };
-
-export interface Noglobe extends Calls {}
-export class Noglobe {
-  constructor(address: string);
-  login(user: string, password: string, mfa?: SecondFactor): Promise<Session>;
-  logout(): Promise<void>;
-  request(method: string, path: string, options?: { query?: Record<string, unknown>; body?: unknown; data?: Exclude<BodyInit, ReadableStream>; raw?: boolean }): Promise<any>;
-  s3Options(key: Pick<NewAccessKey, "access_key_id" | "secret_key">, region?: string): {
-    endpoint: string;
-    region: string;
-    forcePathStyle: true;
-    credentials: { accessKeyId: string; secretAccessKey: string };
-  };
+/** Files and links, for applications. */
+export class NoglobeClient {
+  constructor(options: ClientOptions);
+  upload(bucket: string, key: string, data: string | ArrayBuffer | ArrayBufferView | Blob | ReadableStream<Uint8Array>, options?: UploadOptions): Promise<UploadResult>;
+  uploadFile(bucket: string, key: string, path: string, options?: UploadOptions): Promise<UploadResult>;
+  /** The content: `.body` is a stream; or `.text()`, `.arrayBuffer()`, `.json()`. */
+  download(bucket: string, key: string): Promise<Response>;
+  /** Writes a file, which appears only when it is complete. */
+  downloadFile(bucket: string, key: string, path: string): Promise<void>;
+  getInfo(bucket: string, key: string): Promise<ObjectInfo>;
+  exists(bucket: string, key: string): Promise<boolean>;
+  /** Also succeeds if there is no such file. */
+  delete(bucket: string, key: string): Promise<void>;
+  /** Every file whose key begins with the prefix. */
+  list(bucket: string, prefix?: string): AsyncGenerator<ObjectEntry>;
+  /**
+   * A link that opens this file for anybody who has it, without an account, for
+   * so many seconds (at most 366 days). With `downloadAs`, browsers save the
+   * file under that name.
+   */
+  createLink(bucket: string, key: string, expiresIn: number, options?: { downloadAs?: string; now?: Date }): Promise<string>;
+  /** A link that takes one PUT with the content, for at most 7 days. */
+  createUploadLink(bucket: string, key: string, expiresIn: number): Promise<string>;
 }
 
-export function totp(secret: string, at?: number): Promise<string>;
+export interface NoglobeAdmin extends Calls {}
+/** Buckets, users, access keys, policies and the cluster. */
+export class NoglobeAdmin {
+  constructor(options: Options);
+  /** Any other call of the management API. */
+  request(method: string, path: string, options?: { query?: Record<string, unknown>; body?: unknown }): Promise<any>;
+}

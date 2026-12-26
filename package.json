@@ -1,7 +1,7 @@
 {
   "name": "@noglobe/client",
-  "version": "0.4.0",
-  "description": "Client for the management API of noglobe object storage",
+  "version": "0.5.0",
+  "description": "Store files, send links that expire and administer noglobe object storage",
   "license": "Apache-2.0",
   "homepage": "https://noglobe.io",
   "repository": { "type": "git", "url": "git+https://github.com/noglobeio/noglobe-js.git" },

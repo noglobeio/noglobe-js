@@ -1,73 +1,115 @@
-// node test.mjs http://localhost:9000 PASSWORD
-// Needs a fresh test instance whose root user has no second factor yet.
+// node ../test-server.mjs -- node test.mjs
 import assert from "node:assert/strict";
-import { Noglobe, NoglobeError, totp } from "./index.js";
-const [address, password] = process.argv.slice(2);
-assert.equal(await totp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 59_000), "287082"); // RFC 6238
-const c = new Noglobe(address);
-await assert.rejects(c.login("root", "wrong password"), (e) => e instanceof NoglobeError && e.status === 401);
-assert.equal((await c.login("root", password)).status, "mfa_enrollment_required");
-const e = await c.startMfaEnrollment();
-const { recovery_codes } = await c.finishMfaEnrollment({ enrollment_token: e.enrollment_token, code: await totp(e.secret) });
-await c.createBucket({ name: "js-test" });
-await c.putObject("js-test", { key: "a b/ü?.txt" }, "hello");
-await assert.rejects(c.putObject("js-test", { key: "a b/ü?.txt" }, "again"), { code: "ObjectExists" });
-await c.putObject("js-test", { key: "a b/ü?.txt", overwrite: true }, new Blob(["again"]));
-await assert.rejects(c.putObject("js-test", { key: "x" }, new Blob(["x"]).stream()), TypeError);
-assert.equal(await (await c.getObject("js-test", { key: "a b/ü?.txt" })).text(), "again");
-const large = "a large file", { id } = await c.beginUpload("js-test", { key: large });
-const pieces = [new Uint8Array(5 << 20).fill(1), new Uint8Array(100).fill(2)];
-const parts = await Promise.all(pieces.map(async (p, i) => ({ part: i + 1, etag: (await c.uploadPart("js-test", { key: large, id, part: i + 1 }, p)).etag })));
-await c.completeUpload("js-test", { key: large, id, parts });
-assert.deepEqual(Buffer.from(await (await c.getObject("js-test", { key: large })).arrayBuffer()), Buffer.concat(pieces));
-await c.deleteObjects("js-test", { keys: [large] });
-const document = JSON.stringify({ Version: "2012-10-17", Statement: [{ Effect: "Allow", Action: "s3:GetObject", Resource: "arn:aws:s3:::js-test/*" }] });
-await c.putPolicy({ name: "read-js", document });
-await c.createUser({ name: "robot", policies: ["read-js"] });
-await c.createGroup({ name: "team" });
-await c.addGroupMember("team", { user: "robot" });
-assert.deepEqual((await c.getGroup("team")).members, ["robot"]);
-const may = await c.simulate({ user: "robot", action: "s3:GetObject", resource: "arn:aws:s3:::js-test/x" });
-assert.equal(may.allowed, true, JSON.stringify([may, await c.getUser("robot"), await c.getPolicy("read-js")]));
-const key = await c.createKey("root", { description: "js" });
-assert.equal(c.s3Options(key).credentials.secretAccessKey, key.secret_key);
-await c.setKeyStatus(key.access_key_id, { status: "inactive" });
-await c.deleteKey(key.access_key_id);
-await c.removeGroupMember("team", "robot");
-await c.deleteGroup("team");
-await c.deleteUser("robot");
-await c.deletePolicy("read-js");
-await c.deleteObjects("js-test", { prefix: "a b/" });
-await c.deleteBucket("js-test");
-await c.createBucket({ name: "js-versions", versioning: true });
-for (const body of ["one", "two"]) await c.putObject("js-versions", { key: "k", overwrite: true }, body);
-const old = (await c.listObjectVersions("js-versions", { key: "k" })).versions[1];
-assert.equal(await (await c.getObject("js-versions", { key: "k", version: old.id })).text(), "one");
-await c.deleteObjects("js-versions", { keys: ["k"] });
-const gone = (await c.listDeletedObjects("js-versions")).entries[0];
-await c.undeleteObject("js-versions", { key: "k", id: gone.id });
-await c.putBucketLifecycle("js-versions", { rules: [{ id: "r", enabled: false, prefix: "", expire_days: 1 }] });
-assert.equal((await c.getBucketLifecycle("js-versions")).rules[0].expire_days, 1);
-await c.putBucketTags("js-versions", { tags: { team: "media" } });
-await c.putBucketCors("js-versions", { rules: [{ origins: ["https://app.example.com"], methods: ["GET"] }] });
-await c.putObjectTags("js-versions", { key: "k", tags: { a: "b" } });
-assert.deepEqual((await c.getBucket("js-versions")).tags, { team: "media" });
-assert.deepEqual((await c.getObjectDetails("js-versions", { key: "k" })).tags, { a: "b" });
-await c.createTarget({ name: "hook", kind: "webhook", url: "http://127.0.0.1:9/" });
-assert.equal((await c.testTarget("hook")).ok, false);
-await c.putBucketNotifications("js-versions", { rules: [{ id: "n", target: "hook", events: ["s3:ObjectCreated:*"] }] });
-const { rules, targets } = await c.getBucketNotifications("js-versions");
-assert.deepEqual([rules[0].queue.waiting, targets], [0, ["hook"]]);
-await c.putBucketNotifications("js-versions", { rules }); // as it was read, with the queue
-await assert.rejects(c.deleteTarget("hook"), { status: 409 });
-await c.putBucketNotifications("js-versions", { rules: [] });
-await c.deleteTarget("hook");
-await c.rebalance({ running: true });
-assert.equal((await c.getCluster()).scrub.days, 30);
-for (const v of (await c.listObjectVersions("js-versions", { key: "k" })).versions) await c.changeObjectVersion("js-versions", { key: "k", id: v.id, action: "delete" });
-await c.deleteBucket("js-versions");
-await c.logout();
-await assert.rejects(c.listBuckets(), { status: 401 });
-await c.login("root", password, { recovery_code: recovery_codes[0] });
-await c.logout();
-console.log("ok, secret for the next test:", e.secret);
+import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { NoglobeAdmin, NoglobeClient, NoglobeError } from "./index.js";
+
+const DAY = 86_400;
+const VECTOR = "https://files.example.com/statements/2026/m%C3%BC%C5%9Ft%C9%99ri%201.pdf?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20260102%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20260102T030405Z&X-Amz-Expires=2592000&X-Amz-SignedHeaders=host&response-content-disposition=attachment%3B%20filename%3D%22__xar__.pdf%22%3B%20filename%2A%3DUTF-8%27%27%25C3%2587%25C4%25B1xar%25C4%25B1%25C5%259F.pdf&X-Amz-Signature=2a96a70f4aaf81b8a3c3b0c5d7ccce5a92e4a89adb530f809b3f569c6b3af828";
+const example = new NoglobeClient({ endpoint: "https://files.example.com", accessKey: "AKIAIOSFODNN7EXAMPLE", secretKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" });
+const link = await example.createLink("statements", "2026/müştəri 1.pdf", 30 * DAY, { downloadAs: "Çıxarış.pdf", now: new Date("2026-01-02T03:04:05Z") });
+if (process.argv.includes("--vector")) { console.log(link); process.exit(); }
+assert.equal(link, VECTOR);
+assert.ok(!JSON.stringify(example).includes("EXAMPLEKEY"));
+for (const endpoint of ["files.example.com", "ftp://x", "https://x/path", "https://u:p@x"])
+  assert.throws(() => new NoglobeClient({ endpoint, accessKey: "a", secretKey: "b" }), TypeError);
+await assert.rejects(example.createLink("b1b", "k", 367 * DAY), RangeError);
+await assert.rejects(example.createUploadLink("b1b", "k", 8 * DAY), RangeError);
+await assert.rejects(example.getInfo("b1b", "a/../b"), TypeError);
+
+const { NOGLOBE_ENDPOINT: endpoint, NOGLOBE_ACCESS_KEY: accessKey, NOGLOBE_SECRET_KEY: secretKey } = process.env;
+if (!endpoint) { console.log("ok, without a server"); process.exit(); }
+const options = { endpoint, accessKey, secretKey };
+const admin = new NoglobeAdmin(options), client = new NoglobeClient(options);
+const bytes = async (r) => Buffer.from(await r.arrayBuffer());
+
+// ---- files
+await admin.createBucket({ name: "js-test" });
+const odd = "a b/ü+?&%'()*!~.txt";
+const up = await client.upload("js-test", odd, "hello", { metadata: { Owner: "a  b" } });
+assert.ok(up.etag && up.expiresAt === null);
+assert.equal(await (await client.download("js-test", odd)).text(), "hello");
+const info = await client.getInfo("js-test", odd);
+assert.deepEqual([info.size, info.contentType, info.metadata, info.etag], [5, "text/plain; charset=utf-8", { owner: "a  b" }, up.etag]);
+assert.ok(Math.abs(info.lastModified - Date.now()) < 60_000);
+await assert.rejects(client.upload("js-test", odd, "again", { overwrite: false }), { status: 412, code: "PreconditionFailed" });
+await client.upload("js-test", "empty", new Uint8Array());
+assert.equal((await client.getInfo("js-test", "empty")).size, 0);
+const large = new Uint8Array(3 << 20).fill(7);
+await client.upload("js-test", "stream", new Blob([large]).stream(), { size: large.length });
+assert.deepEqual(await bytes(await client.download("js-test", "stream")), Buffer.from(large));
+await assert.rejects(client.upload("js-test", "x", new Blob(["x"]).stream()), TypeError);
+await assert.rejects(client.upload("js-test", "x", new Blob(["xy"]).stream(), { size: 3 }));
+assert.equal(await client.exists("js-test", "x"), false);
+assert.equal(await client.exists("js-test", odd), true);
+await assert.rejects(client.exists("no-such-bucket-1", "x").then((v) => { if (!v) throw new NoglobeError(404); }), { status: 404 });
+await assert.rejects(client.download("js-test", "none"), (e) => e instanceof NoglobeError && e.status === 404 && e.code === "NoSuchKey" && e.requestId !== "");
+const dir = await mkdtemp(join(tmpdir(), "noglobe-js-"));
+await writeFile(join(dir, "in.pdf"), large);
+await client.uploadFile("js-test", "in.pdf", join(dir, "in.pdf"));
+await client.downloadFile("js-test", "in.pdf", join(dir, "out.pdf"));
+assert.deepEqual(await readFile(join(dir, "out.pdf")), Buffer.from(large));
+await assert.rejects(client.downloadFile("js-test", "none", join(dir, "none")), { status: 404 });
+assert.deepEqual((await readdir(dir)).sort(), ["in.pdf", "out.pdf"]);
+
+// ---- a file that ends, and links to it
+const statement = await client.upload("js-test", "statement.pdf", "%PDF-1.7", { expiresIn: 90 * DAY });
+assert.ok(Math.abs(statement.expiresAt - Date.now() - 90 * DAY * 1000) < 60_000);
+assert.deepEqual((await client.getInfo("js-test", "statement.pdf")).expiresAt, statement.expiresAt);
+await assert.rejects(client.upload("js-test", "x", "x", { expiresIn: 5 }), RangeError);
+const mail = await fetch(await client.createLink("js-test", "statement.pdf", 60 * DAY, { downloadAs: "Çıxarış.pdf" }));
+assert.deepEqual([mail.status, mail.headers.get("content-type"), await mail.text()], [200, "application/pdf", "%PDF-1.7"]);
+assert.match(mail.headers.get("content-disposition"), /^attachment; filename="__xar__\.pdf"; filename\*=UTF-8''%C3%87/);
+assert.equal((await fetch(await client.createLink("js-test", odd, 60))).status, 200);
+const put = await client.createUploadLink("js-test", "from-browser.txt", 60);
+assert.equal((await fetch(put, { method: "PUT", body: "sent" })).status, 200);
+assert.equal(await (await client.download("js-test", "from-browser.txt")).text(), "sent");
+const wrong = new NoglobeClient({ ...options, secretKey: "wrong" });
+await assert.rejects(wrong.getInfo("js-test", odd), { status: 403, code: "AccessDenied" });
+await assert.rejects(wrong.download("js-test", odd), { code: "SignatureDoesNotMatch" });
+assert.equal((await fetch(await wrong.createLink("js-test", odd, 60))).status, 403);
+
+// ---- a list of more than one page
+for (let i = 0; i < 1001; i += 77)
+  await Promise.all(Array.from({ length: Math.min(77, 1001 - i) }, (_, n) => client.upload("js-test", `many/ü ${i + n}`, "")));
+const keys = await Array.fromAsync(client.list("js-test", "many/"), (o) => o.key);
+assert.deepEqual([keys.length, new Set(keys).size, keys.includes("many/ü 1000")], [1001, 1001, true]);
+await client.delete("js-test", odd);
+await client.delete("js-test", odd);
+assert.equal(await client.exists("js-test", odd), false);
+
+// ---- administration
+const policy = (Action, Resource) => JSON.stringify({ Version: "2012-10-17", Statement: [{ Effect: "Allow", Action, Resource }] });
+await admin.setPolicy({ name: "read-js", document: policy("s3:GetObject", "arn:aws:s3:::js-test/*") });
+await admin.createUser({ name: "robot", policies: ["read-js"] });
+await admin.createGroup({ name: "team" });
+await admin.addGroupMember("team", { user: "robot" });
+assert.deepEqual((await admin.getGroup("team")).members, ["robot"]);
+assert.equal((await admin.simulatePolicy({ user: "robot", action: "s3:GetObject", resource: "arn:aws:s3:::js-test/x" })).allowed, true);
+const key = await admin.createAccessKey("robot", { description: "js" });
+const robot = { endpoint, accessKey: key.access_key_id, secretKey: key.secret_key };
+assert.equal(await (await new NoglobeClient(robot).download("js-test", "from-browser.txt")).text(), "sent");
+await assert.rejects(new NoglobeClient(robot).upload("js-test", "x", "x"), { status: 403, code: "AccessDenied" });
+await assert.rejects(new NoglobeAdmin(robot).listUsers(), { status: 403, code: "AccessDenied" });
+await admin.setAccessKeyStatus(key.access_key_id, { status: "inactive" });
+await assert.rejects(new NoglobeClient(robot).download("js-test", "from-browser.txt"), { status: 403 });
+await admin.deleteAccessKey(key.access_key_id);
+await admin.removeGroupMember("team", "robot");
+await admin.deleteGroup("team");
+await admin.deleteUser("robot");
+await admin.deletePolicy("read-js");
+await admin.setBucketLifecycle("js-test", { rules: [{ id: "r", enabled: false, prefix: "", expire_days: 1 }] });
+assert.equal((await admin.getBucketLifecycle("js-test")).rules[0].expire_days, 1);
+await admin.setBucketTags("js-test", { tags: { team: "media" } });
+assert.deepEqual((await admin.getBucket("js-test")).tags, { team: "media" });
+await admin.setObjectTags("js-test", { key: "in.pdf", tags: { a: "b" } });
+assert.equal((await admin.listObjectVersions("js-test", { key: "in.pdf" })).versions.length, 1);
+assert.equal((await admin.getCluster()).scrub.days, 30);
+assert.equal((await admin.request("GET", "/buckets")).buckets.length, 1);
+await assert.rejects(admin.deleteBucket("js-test"), { status: 409 });
+for (let more = true; more; ) ({ more } = await admin.deleteObjects("js-test", { prefix: "many/" }));
+for await (const { key } of client.list("js-test")) await client.delete("js-test", key);
+await admin.deleteBucket("js-test");
+await assert.rejects(admin.getBucket("js-test"), (e) => e instanceof NoglobeError && e.status === 404);
+console.log("ok");

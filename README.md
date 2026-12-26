@@ -1,11 +1,8 @@
-# noglobe client for JavaScript and TypeScript
+# noglobe for JavaScript and TypeScript
 
 [noglobe](https://noglobe.io) is open-source object storage for your own servers, with an
-S3-compatible API and a web console. This library is for its management API: buckets,
-users, access keys, policies, replication, the cluster. It covers everything the console
-can do.
-
-## Install
+S3-compatible API and a web console. With this library an application stores files, gives
+people links to them that end by themselves, and administers the storage.
 
 Node.js 20 or newer. No dependencies, types are included.
 
@@ -13,47 +10,94 @@ Node.js 20 or newer. No dependencies, types are included.
 npm install @noglobe/client
 ```
 
-## Example
+## Send a file to a customer
+
+Store a statement for 90 days and mail a link that works for 30:
 
 ```js
-import { Noglobe } from "@noglobe/client";
-import { S3Client } from "@aws-sdk/client-s3";
+import { NoglobeClient } from "@noglobe/client";
 
-const c = new Noglobe("https://storage.example.com");
-await c.login("admin", process.env.PASSWORD, { secret: process.env.TOTP_SECRET });
+const DAY = 86_400; // seconds
 
-await c.createBucket({ name: "photos" });
-await c.createUser({ name: "website", policies: ["ReadOnly"] });
-const key = await c.createKey("website", { description: "web server" });
-const s3 = new S3Client(c.s3Options(key));
+const storage = new NoglobeClient({
+  endpoint: "https://files.example.com",
+  accessKey: process.env.NOGLOBE_ACCESS_KEY,
+  secretKey: process.env.NOGLOBE_SECRET_KEY,
+});
 
-await c.logout();
+await storage.upload("statements", "2026/12/customer-1842.pdf", pdf, { expiresIn: 90 * DAY });
+
+const link = await storage.createLink("statements", "2026/12/customer-1842.pdf", 30 * DAY, {
+  downloadAs: "Statement December 2026.pdf",
+});
+// Put the link into the mail. It opens without an account or a password.
 ```
 
-Applications that store objects should use an S3 SDK; `s3Options()` returns the settings
-for it.
+Files are private: only this link opens this one file, as often as the customer likes. After
+30 days the link ends, after 90 days the server deletes the file. Whoever has the link can open
+it, so send it only to the customer; to end it earlier, delete the file or disable the key.
+
+Create the key in the console under **Access keys**, with a policy that allows only what the
+application does:
+
+```json
+{ "Version": "2012-10-17",
+  "Statement": [{ "Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObject"], "Resource": "arn:aws:s3:::statements/*" }] }
+```
+
+## Files
+
+```js
+await storage.uploadFile("photos", "cat.jpg", "/tmp/cat.jpg");
+await storage.downloadFile("photos", "cat.jpg", "/tmp/copy.jpg");
+
+const text = await (await storage.download("notes", "todo.txt")).text();
+const { size, expiresAt } = await storage.getInfo("notes", "todo.txt");
+if (await storage.exists("notes", "old.txt")) await storage.delete("notes", "old.txt");
+
+for await (const file of storage.list("photos", "2026/")) console.log(file.key, file.size);
+
+// A browser can send a file directly: fetch(address, { method: "PUT", body: file })
+const address = await storage.createUploadLink("photos", "from-browser.jpg", 600);
+```
+
+`upload` takes a string, bytes, a `Blob`, or a `ReadableStream` with its `size`. Options:
+`contentType`, `metadata`, `expiresIn`, `overwrite: false`. One upload is at most 5 GiB; for
+larger files use an S3 SDK with the same address and key.
+
+## Administration
+
+```js
+import { NoglobeAdmin } from "@noglobe/client";
+
+const admin = new NoglobeAdmin({ endpoint: "https://console.example.com", accessKey, secretKey });
+
+await admin.createBucket({ name: "statements" });
+await admin.createUser({ name: "billing", policies: ["ReadOnly"] });
+const key = await admin.createAccessKey("billing", { description: "billing job" });
+```
+
+Names in the path come first, everything else in one object. For users, keys, policies and the
+cluster the access key needs a policy of its own that allows the `iam:` or `admin:` actions.
 
 ## Good to know
 
-- Every call of the [console API](https://github.com/noglobeio/noglobe/blob/main/docs/wiki/Console-API.md)
-  has a method: names in the path come first, everything else in one object.
-- Failures throw a `NoglobeError` with `status` and a stable `code` such as
-  `AccessDenied`.
-- `putObject` takes a string, a buffer or a `Blob`. For a file: `openAsBlob()`
-  from `node:fs`.
-- Meant for servers and scripts, not for browsers.
-
-The calls are generated: `node clients/generate.mjs` in the noglobe repository.
+- There is nothing to open or close: each request is signed with the access key. Keep the
+  secret key on the server, never in a web page.
+- Failures throw a `NoglobeError` with `status`, a stable `code` such as `NoSuchKey` or
+  `AccessDenied`, and a `requestId` to find it in the server's log.
+- Broken connections and overloaded servers are tried again, up to three times.
+- A certificate of your own authority: start Node.js with `NODE_EXTRA_CA_CERTS=ca.pem`.
+- If people reach the storage under another address than the application, give it as
+  `publicEndpoint`: it is used in links.
 
 ## More
 
 - [Using noglobe from applications](https://noglobe.io/docs/clients.html)
-- [The management API](https://noglobe.io/docs/console-api.html) and
-  [all of its calls](https://noglobe.io/docs/api-reference.html)
+- [All calls of the management API](https://noglobe.io/docs/api-reference.html)
 - [Start a server](https://noglobe.io/docs/quick-start.html) to try it
 
-The version of the library follows its own count; it works with noglobe 0.4. The API may
-still change until noglobe 1.0.
+Version 0.5 of the library needs noglobe 0.5. The API may still change until noglobe 1.0.
 
 ## Licence
 

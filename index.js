@@ -5,6 +5,7 @@ import { calls } from "./calls.js";
 const EMPTY = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 const DAY = 86_400;
 const TYPES = {
+  __proto__: null, // the ending "constructor" is not a type
   pdf: "application/pdf", txt: "text/plain; charset=utf-8", csv: "text/csv; charset=utf-8", html: "text/html; charset=utf-8",
   json: "application/json", xml: "application/xml", zip: "application/zip", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
   gif: "image/gif", webp: "image/webp", svg: "image/svg+xml", mp4: "video/mp4", mp3: "audio/mpeg",
@@ -114,13 +115,16 @@ class Connection {
       );
       delete all.host;
       all.authorization = `AWS4-HMAC-SHA256 Credential=${this.#access}/${date.slice(0, 8)}/${this.region}/s3/aws4_request, SignedHeaders=${signed.join(";")}, Signature=${signature}`;
-      const init = { method, headers: all, redirect: "manual", body };
+      // With a body, only these two keep fetch of Node.js from holding a copy of all that it sends.
+      const init = { method, headers: all, body, ...(body === undefined ? { redirect: "manual" } : { redirect: "error", window: null }) };
       if (stream) Object.assign(init, { duplex: "half", body: exactly(body, size) });
       const again = repeat && !stream && attempt < 3;
       let r;
       try {
         r = await fetch(`${this.url.origin}${path}${q && `?${q}`}`, init);
       } catch (e) {
+        if (e.cause?.message === "unexpected redirect")
+          throw new NoglobeError(0, "Redirect", `the server answered with a redirect: the endpoint ${this.url.origin} is probably wrong`);
         if (!again) throw e;
       }
       if (r?.ok) return r;

@@ -1,6 +1,7 @@
 // node ../test-server.mjs -- node test.mjs
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NoglobeAdmin, NoglobeClient, NoglobeError } from "./index.js";
@@ -17,6 +18,20 @@ for (const endpoint of ["files.example.com", "ftp://x", "https://x/path", "https
 await assert.rejects(example.createLink("b1b", "k", 367 * DAY), RangeError);
 await assert.rejects(example.createUploadLink("b1b", "k", 8 * DAY), RangeError);
 await assert.rejects(example.getInfo("b1b", "a/../b"), TypeError);
+
+// ---- redirects are not followed; with a body, fetch does not tell the status
+let asked = 0;
+const elsewhere = createServer((q, r) => { asked++; q.resume().on("end", () => r.writeHead(301, { location: "/other" }).end()); });
+await new Promise((done) => elsewhere.listen(0, "127.0.0.1", done));
+const moved = { endpoint: `http://127.0.0.1:${elsewhere.address().port}`, accessKey: "a", secretKey: "b" };
+const redirect = (e) => e instanceof NoglobeError && e.status === 0 && e.code === "Redirect" && e.message.includes(moved.endpoint);
+await assert.rejects(new NoglobeClient(moved).upload("b1b", "k", "x"), redirect);
+await assert.rejects(new NoglobeClient(moved).upload("b1b", "k", new Blob(["x"]).stream(), { size: 1 }), redirect);
+await assert.rejects(new NoglobeAdmin(moved).createBucket({ name: "b1b" }), redirect);
+await assert.rejects(new NoglobeClient(moved).getInfo("b1b", "k"), (e) => e instanceof NoglobeError && e.status === 301);
+assert.equal(asked, 4);
+elsewhere.closeAllConnections();
+elsewhere.close();
 
 const { NOGLOBE_ENDPOINT: endpoint, NOGLOBE_ACCESS_KEY: accessKey, NOGLOBE_SECRET_KEY: secretKey } = process.env;
 if (!endpoint) { console.log("ok, without a server"); process.exit(); }
@@ -35,6 +50,9 @@ assert.deepEqual([info.size, info.contentType, info.metadata, info.etag], [5, "t
 assert.ok(Math.abs(info.lastModified - Date.now()) < 60_000);
 await assert.rejects(client.upload("js-test", odd, "again", { overwrite: false }), { status: 412, code: "PreconditionFailed" });
 await client.upload("js-test", "empty", new Uint8Array());
+await client.upload("js-test", "x.constructor", "x");
+assert.equal((await client.getInfo("js-test", "x.constructor")).contentType, "application/octet-stream");
+await client.delete("js-test", "x.constructor");
 assert.equal((await client.getInfo("js-test", "empty")).size, 0);
 const large = new Uint8Array(3 << 20).fill(7);
 await client.upload("js-test", "stream", new Blob([large]).stream(), { size: large.length });

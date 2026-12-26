@@ -1,6 +1,6 @@
 {
   "name": "@noglobe/client",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Client for the management API of noglobe object storage",
   "type": "module",
   "exports": { ".": { "types": "./index.d.ts", "default": "./index.js" } },

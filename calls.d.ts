@@ -6,6 +6,8 @@ export type NewAccessKey = AccessKey & { secret_key: string };
 export type User = { name: string; is_root: boolean; status: "active" | "disabled"; created_at: number; mfa_enabled: boolean; groups: Array<string>; policies: Array<string>; locked: boolean; password_set: boolean };
 export type Group = { name: string; created_at: number; members: Array<string>; policies: Array<string> };
 export type Bucket = { name: string; created_at: number; objects: number; bytes: number; has_policy: boolean };
+export type LifecycleRule = { id: string; enabled: boolean; prefix: string; larger_than?: number | null; smaller_than?: number | null; expire_days?: number | null; expire_date?: number | null; expire_markers?: boolean; noncurrent_days?: number | null; noncurrent_keep?: number | null; abort_days?: number | null };
+export type ObjectVersion = { id: string; latest: boolean; marker: boolean; size: number | null; etag: string | null; modified: number; legal_hold: boolean; retention: unknown };
 export type Provider = { id?: string; display_name: string; enabled: boolean; issuer: string; client_id: string; client_secret?: string; scopes: Array<string>; username_claim: string; groups_claim?: string | null; group_mappings?: Record<string, Array<string>>; default_groups?: Array<string>; create_users: boolean; remove_client_secret?: boolean };
 export type Cluster = { mode: "standalone" | "distributed"; node: number; leader: number | null; voters: { total: number; online: number; needed: number }; nodes: Array<{ id: number; address: string | null; role: "leader" | "follower" | "joining" | "not a member"; online: boolean; this: boolean }>; disks: Array<{ id: string; node: number | null; status: "online" | "missing" | "lost"; in_use: boolean }>; repair: { queued: number; more: boolean } };
 
@@ -23,7 +25,7 @@ export interface Calls {
   /** List buckets */
   listBuckets(): Promise<{ buckets: Array<Bucket>; can_create: boolean }>;
   /** Create a bucket */
-  createBucket(args: { name: string }): Promise<any>;
+  createBucket(args: { name: string; versioning?: boolean; object_lock?: boolean; encryption?: boolean }): Promise<any>;
   /** Details of a bucket */
   getBucket(bucket: string): Promise<any>;
   /** Delete an empty bucket */
@@ -34,6 +36,24 @@ export interface Calls {
   putBucketPolicy(bucket: string, args: { document: string }): Promise<any>;
   /** Remove the bucket policy */
   deleteBucketPolicy(bucket: string): Promise<any>;
+  /** Turn versioning on or suspend it */
+  setBucketVersioning(bucket: string, args: { enabled: boolean }): Promise<any>;
+  /** Encrypt new objects on disk */
+  setBucketEncryption(bucket: string, args: { enabled: boolean }): Promise<any>;
+  /** Turn object lock on, or change the default retention */
+  setBucketObjectLock(bucket: string, args: { default: unknown }): Promise<any>;
+  /** Read the lifecycle rules */
+  getBucketLifecycle(bucket: string): Promise<{ rules: Array<LifecycleRule> }>;
+  /** Replace the lifecycle rules; an empty list removes them */
+  putBucketLifecycle(bucket: string, args: { rules: Array<LifecycleRule> }): Promise<any>;
+  /** Versions of one object, newest first */
+  listObjectVersions(bucket: string, args: { key: string }): Promise<{ versions: Array<ObjectVersion>; more: boolean }>;
+  /** Make a version the current one, or delete it for good */
+  changeObjectVersion(bucket: string, args: { key: string; id: string; action: "restore" | "delete" }): Promise<any>;
+  /** Objects hidden by a delete marker */
+  listDeletedObjects(bucket: string, args?: { prefix?: string; after?: string }): Promise<{ entries: Array<{ key: string; id: string; deleted_at: number }>; next: string | null }>;
+  /** Bring a deleted object back */
+  undeleteObject(bucket: string, args: { key: string; id: string }): Promise<any>;
   /** List one folder level */
   listObjects(bucket: string, args?: { prefix?: string; after?: string }): Promise<any>;
   /** Details of an object */
@@ -41,7 +61,7 @@ export interface Calls {
   /** Upload an object (the body is its content) */
   putObject(bucket: string, args: { key: string; overwrite?: boolean }, data: Exclude<BodyInit, ReadableStream>): Promise<{ etag: string }>;
   /** Download an object */
-  getObject(bucket: string, args: { key: string }): Promise<Response>;
+  getObject(bucket: string, args: { key: string; version?: string }): Promise<Response>;
   /** Delete keys or a whole prefix, up to 500 objects per call */
   deleteObjects(bucket: string, args?: { keys?: Array<string>; prefix?: string }): Promise<any>;
   /** Unfinished multipart uploads */

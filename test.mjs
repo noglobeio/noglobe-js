@@ -1,0 +1,40 @@
+// node test.mjs http://localhost:9000 PASSWORD
+// Needs a fresh test instance whose root user has no second factor yet.
+import assert from "node:assert/strict";
+import { Noglobe, NoglobeError, totp } from "./index.js";
+const [address, password] = process.argv.slice(2);
+assert.equal(await totp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 59_000), "287082"); // RFC 6238
+const c = new Noglobe(address);
+await assert.rejects(c.login("root", "wrong password"), (e) => e instanceof NoglobeError && e.status === 401);
+assert.equal((await c.login("root", password)).status, "mfa_enrollment_required");
+const e = await c.startMfaEnrollment();
+const { recovery_codes } = await c.finishMfaEnrollment({ enrollment_token: e.enrollment_token, code: await totp(e.secret) });
+await c.createBucket({ name: "js-test" });
+await c.putObject("js-test", { key: "a b/ü?.txt" }, "hello");
+await assert.rejects(c.putObject("js-test", { key: "a b/ü?.txt" }, "again"), { code: "ObjectExists" });
+await c.putObject("js-test", { key: "a b/ü?.txt", overwrite: true }, new Blob(["again"]));
+await assert.rejects(c.putObject("js-test", { key: "x" }, new Blob(["x"]).stream()), TypeError);
+assert.equal(await (await c.getObject("js-test", { key: "a b/ü?.txt" })).text(), "again");
+const document = JSON.stringify({ Version: "2012-10-17", Statement: [{ Effect: "Allow", Action: "s3:GetObject", Resource: "arn:aws:s3:::js-test/*" }] });
+await c.putPolicy({ name: "read-js", document });
+await c.createUser({ name: "robot", policies: ["read-js"] });
+await c.createGroup({ name: "team" });
+await c.addGroupMember("team", { user: "robot" });
+assert.deepEqual((await c.getGroup("team")).members, ["robot"]);
+const may = await c.simulate({ user: "robot", action: "s3:GetObject", resource: "arn:aws:s3:::js-test/x" });
+assert.equal(may.allowed, true, JSON.stringify([may, await c.getUser("robot"), await c.getPolicy("read-js")]));
+const key = await c.createKey("root", { description: "js" });
+assert.equal(c.s3Options(key).credentials.secretAccessKey, key.secret_key);
+await c.setKeyStatus(key.access_key_id, { status: "inactive" });
+await c.deleteKey(key.access_key_id);
+await c.removeGroupMember("team", "robot");
+await c.deleteGroup("team");
+await c.deleteUser("robot");
+await c.deletePolicy("read-js");
+await c.deleteObjects("js-test", { prefix: "a b/" });
+await c.deleteBucket("js-test");
+await c.logout();
+await assert.rejects(c.listBuckets(), { status: 401 });
+await c.login("root", password, { recovery_code: recovery_codes[0] });
+await c.logout();
+console.log("ok, secret for the next test:", e.secret);

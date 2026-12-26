@@ -23,8 +23,15 @@ export interface UploadOptions {
   expiresIn?: number;
   /** false: fail with the code "PreconditionFailed" if the key exists. */
   overwrite?: boolean;
-  /** Needed for a ReadableStream: its length in bytes. */
+  /** Needed for a stream: its length in bytes. */
   size?: number;
+}
+
+/** Any web stream of bytes, also `Readable.toWeb()` of node:stream, which has a type of its own. */
+export interface ByteStream {
+  readonly locked: boolean;
+  cancel(reason?: any): Promise<void>;
+  getReader(): { read(): Promise<{ done: boolean; value?: Uint8Array }> };
 }
 
 export interface UploadResult {
@@ -52,6 +59,7 @@ export interface ObjectEntry {
 
 /** The server refused a request. */
 export class NoglobeError extends Error {
+  /** The HTTP status; 0 for the code "Redirect", when an upload was answered with a redirect. */
   status: number;
   /** Stable code such as "NoSuchKey" or "AccessDenied". */
   code: string;
@@ -61,7 +69,7 @@ export class NoglobeError extends Error {
 /** Files and links, for applications. */
 export class NoglobeClient {
   constructor(options: ClientOptions);
-  upload(bucket: string, key: string, data: string | ArrayBuffer | ArrayBufferView | Blob | ReadableStream<Uint8Array>, options?: UploadOptions): Promise<UploadResult>;
+  upload(bucket: string, key: string, data: string | ArrayBuffer | ArrayBufferView | Blob | ByteStream, options?: UploadOptions): Promise<UploadResult>;
   uploadFile(bucket: string, key: string, path: string, options?: UploadOptions): Promise<UploadResult>;
   /** The content: `.body` is a stream; or `.text()`, `.arrayBuffer()`, `.json()`. */
   download(bucket: string, key: string): Promise<Response>;
@@ -79,7 +87,7 @@ export class NoglobeClient {
    * file under that name.
    */
   createLink(bucket: string, key: string, expiresIn: number, options?: { downloadAs?: string; now?: Date }): Promise<string>;
-  /** A link that takes one PUT with the content, for at most 7 days. */
+  /** A link that takes a PUT with the content, again and again until it ends, for at most 7 days. */
   createUploadLink(bucket: string, key: string, expiresIn: number): Promise<string>;
 }
 

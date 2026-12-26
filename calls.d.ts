@@ -7,7 +7,8 @@ export type NewAccessKey = AccessKey & { secret_key: string };
 export type User = { name: string; is_root: boolean; status: "active" | "disabled"; created_at: number; mfa_enabled: boolean; groups: Array<string>; policies: Array<string>; locked: boolean; password_set: boolean };
 export type UserDetail = User & { is_self: boolean; can_manage: boolean; session_count: number; access_keys: Array<AccessKey> };
 export type Group = { name: string; created_at: number; members: Array<string>; policies: Array<string> };
-export type Bucket = { name: string; created_at: number; objects: number; bytes: number; has_policy: boolean };
+export type Bucket = { name: string; created_at: number; objects: number; bytes: number; has_policy: boolean; public: "all" | "some" | null };
+export type Link = { id: string; key: string; by: string; created_at: number; expires_at: number; download: boolean; address: string | null };
 export type LifecycleRule = { id: string; enabled: boolean; prefix: string; larger_than?: number | null; smaller_than?: number | null; expire_days?: number | null; expire_date?: number | null; expire_markers?: boolean; noncurrent_days?: number | null; noncurrent_keep?: number | null; abort_days?: number | null; tags?: Record<string, string> };
 export type CorsRule = { id?: string; origins: Array<string>; methods: Array<string>; headers?: Array<string>; expose?: Array<string>; max_age?: number | null };
 export type Queue = { waiting: number; lost: number; error?: string | null; since?: number | null; syncing?: boolean };
@@ -90,6 +91,14 @@ export interface Calls {
   undeleteObject(bucket: string, args: { key: string; id: string }): Promise<any>;
   /** List one folder level */
   listObjects(bucket: string, args?: { prefix?: string; after?: string }): Promise<any>;
+  /** What people without an account can read */
+  getSharing(bucket: string, args?: { key?: string }): Promise<{ enabled: boolean; base: string | null; public: Array<{ path: string; address: string; by: string; at: number }>; links: Array<Link>; can_publish_all: boolean }>;
+  /** Make an object, a folder or the bucket public or private */
+  setPublic(bucket: string, args: { path: string; public: boolean }): Promise<{ address: string }>;
+  /** Create a link to an object */
+  createLink(bucket: string, args: { key: string; seconds: number; download: boolean }): Promise<Link>;
+  /** End a link */
+  endLink(bucket: string, args: { id: string }): Promise<any>;
   /** Details of an object */
   getObjectDetails(bucket: string, args: { key: string }): Promise<any>;
   /** Upload an object (the body is its content) */

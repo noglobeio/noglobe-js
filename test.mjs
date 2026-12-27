@@ -18,6 +18,11 @@ for (const endpoint of ["files.example.com", "ftp://x", "https://x/path", "https
 await assert.rejects(example.createLink("b1b", "k", 367 * DAY), RangeError);
 await assert.rejects(example.createUploadLink("b1b", "k", 8 * DAY), RangeError);
 await assert.rejects(example.getInfo("b1b", "a/../b"), TypeError);
+const form = await example.createUploadForm("uploads", { keyPrefix: "customer-42/", maxBytes: 1048576, contentType: "image/png", expiresIn: 86400, now: new Date("2026-01-02T03:04:05Z") });
+assert.equal(form.url, "https://files.example.com/uploads");
+assert.equal(form.fields.key, "customer-42/${filename}");
+assert.equal(form.fields["x-amz-signature"], "7e823920262967b004ab52039058f1b0b5a5d31361ee663ca6c5fcbd2ac32d48");
+assert.deepEqual(JSON.parse(Buffer.from(form.fields.policy, "base64")).conditions.slice(0, 2), [{ bucket: "uploads" }, ["starts-with", "$key", "customer-42/"]]);
 
 // ---- redirects are not followed; with a body, fetch does not tell the status
 let asked = 0;
@@ -41,6 +46,15 @@ const bytes = async (r) => Buffer.from(await r.arrayBuffer());
 
 // ---- files
 await admin.createBucket({ name: "js-test" });
+{
+  const uf = await client.createUploadForm("js-test", { keyPrefix: "forms/", maxBytes: 1 << 20, contentType: "text/plain" });
+  const fd = new FormData();
+  for (const [k, v] of Object.entries(uf.fields)) fd.set(k, v);
+  fd.set("file", new Blob(["posted by a browser"]), "hello.txt");
+  const pr = await fetch(uf.url, { method: "POST", body: fd });
+  assert.equal(pr.status, 204, await pr.text());
+  assert.equal(await (await client.download("js-test", "forms/hello.txt")).text(), "posted by a browser");
+}
 const odd = "a b/ü+?&%'()*!~.txt";
 const up = await client.upload("js-test", odd, "hello", { metadata: { Owner: "a  b" } });
 assert.ok(up.etag && up.expiresAt === null);

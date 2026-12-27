@@ -97,6 +97,37 @@ class Connection {
     return `${base.origin}${path}?${q}&X-Amz-Signature=${signature}`;
   }
 
+  /** Signed form fields for a browser POST upload of a file to `bucket`. */
+  async uploadPolicy(bucket, { keyPrefix = "", maxBytes, expiresIn = 3600, contentType, now = new Date() } = {}) {
+    if (typeof bucket !== "string" || !/^[a-z0-9][a-z0-9.-]+$/.test(bucket)) throw new TypeError("this is not a bucket name");
+    if (typeof keyPrefix !== "string") throw new TypeError("keyPrefix must be a string");
+    const date = amzDate(now);
+    const day = date.slice(0, 8);
+    const life = seconds(expiresIn, 1, 7 * DAY);
+    const expiration = new Date(now.getTime() + life * 1000).toISOString();
+    const credential = `${this.#access}/${day}/${this.region}/s3/aws4_request`;
+    const conditions = [{ bucket }, ["starts-with", "$key", keyPrefix]];
+    if (maxBytes !== undefined) {
+      if (!Number.isInteger(maxBytes) || maxBytes < 1) throw new TypeError("maxBytes must be a positive integer");
+      conditions.push(["content-length-range", 0, maxBytes]);
+    }
+    if (contentType !== undefined) conditions.push({ "Content-Type": contentType });
+    const policy = btoa(JSON.stringify({ expiration, conditions }));
+    let key = utf8.encode(`AWS4${this.#secret}`);
+    for (const part of [day, this.region, "s3", "aws4_request"]) key = await hmac(key, part);
+    const signature = hex(await hmac(key, policy));
+    const fields = {
+      key: `${keyPrefix}${"${filename}"}`,
+      "x-amz-algorithm": "AWS4-HMAC-SHA256",
+      "x-amz-credential": credential,
+      "x-amz-date": date,
+      policy,
+      "x-amz-signature": signature,
+    };
+    if (contentType !== undefined) fields["Content-Type"] = contentType;
+    return fields;
+  }
+
   /** `body`: nothing, bytes, a Blob, or a stream with a `size`. */
   async send(method, path, { query = {}, headers = {}, body, size, repeat = true } = {}) {
     const stream = body instanceof ReadableStream;
@@ -225,6 +256,19 @@ export class NoglobeClient {
   async uploadFile(bucket, key, path, options) {
     const { openAsBlob } = await import("node:fs");
     return this.upload(bucket, key, await openAsBlob(path), options);
+  }
+
+  /**
+   * A signed HTML form for a browser to upload a file straight to `bucket`,
+   * without this key reaching the browser. `keyPrefix` ends the allowed key
+   * prefix (`${"${filename}"}` is replaced by the uploaded file's name);
+   * `maxBytes` caps the size; `expiresIn` is seconds. Returns `{ url, fields }`
+   * to put in `<form action=url method=post enctype=multipart/form-data>` with
+   * the fields as hidden inputs and `<input type=file name=file>` last.
+   */
+  async createUploadForm(bucket, options = {}) {
+    const fields = await this.#c.uploadPolicy(bucket, options);
+    return { url: `${this.#public.origin}/${bucket}`, fields };
   }
 
   /** A `Response`: `.body` is a stream; `.text()`, `.arrayBuffer()`, `.json()`. */

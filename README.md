@@ -220,8 +220,8 @@ change until noglobe 1.0.
 ## Contributing
 
 The code is written in the [noglobe repository](https://github.com/noglobeio/noglobe), folder
-[`clients/js`](https://github.com/noglobeio/noglobe/tree/main/clients/js), and copied from there. Please open issues and pull requests
-there. The tests need a built server: `node clients/test-server.mjs -- node clients/js/test.mjs`.
+[`clients/js`](https://github.com/noglobeio/noglobe/tree/main/clients/js), and copied from there. Please open pull requests there;
+issues are welcome in both repositories. The tests need a built server: `node clients/test-server.mjs -- node clients/js/test.mjs`.
 
 ## Licence
 

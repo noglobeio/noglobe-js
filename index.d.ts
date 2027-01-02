@@ -27,6 +27,25 @@ export interface UploadOptions {
   size?: number;
 }
 
+export interface UploadFormOptions {
+  /** The allowed key prefix; `${filename}` is appended for the uploaded file's name. */
+  keyPrefix?: string;
+  /** The largest upload in bytes. */
+  maxBytes?: number;
+  /** Seconds the form stays valid, 1 to 604800; 3600 by default. */
+  expiresIn?: number;
+  /** The required `Content-Type`. */
+  contentType?: string;
+  now?: Date;
+}
+
+export interface UploadForm {
+  /** The form action, for `<form method=post enctype=multipart/form-data>`. */
+  url: string;
+  /** The hidden inputs to render before `<input type=file name=file>`. */
+  fields: Record<string, string>;
+}
+
 /** Any web stream of bytes, also `Readable.toWeb()` of node:stream, which has a type of its own. */
 export interface ByteStream {
   readonly locked: boolean;
@@ -71,6 +90,13 @@ export class NoglobeClient {
   constructor(options: ClientOptions);
   upload(bucket: string, key: string, data: string | ArrayBuffer | ArrayBufferView | Blob | ByteStream, options?: UploadOptions): Promise<UploadResult>;
   uploadFile(bucket: string, key: string, path: string, options?: UploadOptions): Promise<UploadResult>;
+  /**
+   * A signed HTML form for a browser to upload a file straight to `bucket`,
+   * without this key reaching the browser. Put `url` and `fields` in
+   * `<form action=url method=post enctype=multipart/form-data>` with the fields
+   * as hidden inputs and `<input type=file name=file>` last.
+   */
+  createUploadForm(bucket: string, options?: UploadFormOptions): Promise<UploadForm>;
   /** The content: `.body` is a stream; or `.text()`, `.arrayBuffer()`, `.json()`. */
   download(bucket: string, key: string): Promise<Response>;
   /** Writes a file, which appears only when it is complete. */

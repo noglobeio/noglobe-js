@@ -1,11 +1,11 @@
 {
   "name": "@noglobe/client",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Store files, send links that expire and administer noglobe object storage",
   "license": "Apache-2.0",
   "homepage": "https://noglobe.io",
   "repository": { "type": "git", "url": "git+https://github.com/noglobeio/noglobe-js.git" },
-  "keywords": ["noglobe", "s3", "object-storage", "self-hosted", "storage", "iam", "minio-alternative"],
+  "keywords": ["noglobe", "s3", "object-storage", "self-hosted", "storage", "iam"],
   "type": "module",
   "exports": { ".": { "types": "./index.d.ts", "default": "./index.js" } },
   "files": ["index.js", "index.d.ts", "calls.js", "calls.d.ts"],
